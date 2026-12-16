@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<title>Faturas</title>
+<style>
+  :root { --verde:#1f6f5c; --cinza:#f3f4f3; --borda:#d5d9d6; --texto:#1c2421; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--texto); background:#fff; }
+  main { max-width:480px; margin:0 auto; padding:20px 16px 40px; }
+  h1 { font-size:1.4rem; margin:0 0 4px; }
+  .sub { color:#5c6762; font-size:.9rem; margin:0 0 20px; }
+  .sub b { color:var(--texto); }
+  button, select { font:inherit; }
+  .btn { display:block; width:100%; padding:14px; border-radius:12px; border:0; background:var(--verde); color:#fff; font-weight:600; font-size:1rem; }
+  .btn.sec { background:var(--cinza); color:var(--texto); border:1px solid var(--borda); }
+  .btn:disabled { opacity:.45; }
+  .row { display:flex; gap:10px; margin-bottom:10px; }
+  .row .btn { flex:1; }
+  .thumbs { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 20px; }
+  .thumb { position:relative; width:76px; height:100px; border-radius:8px; overflow:hidden; border:1px solid var(--borda); }
+  .thumb img { width:100%; height:100%; object-fit:cover; }
+  .thumb button { position:absolute; top:2px; right:2px; width:24px; height:24px; border-radius:50%; border:0; background:rgba(0,0,0,.65); color:#fff; line-height:1; }
+  label { display:block; font-weight:600; font-size:.9rem; margin:14px 0 6px; }
+  select { width:100%; padding:13px 12px; border-radius:12px; border:1px solid var(--borda); background:#fff; font-size:1rem; }
+  #msg { margin-top:14px; font-size:.92rem; min-height:1.2em; }
+  #msg.erro { color:#b3261e; } #msg.ok { color:var(--verde); }
+  .dest { margin-top:22px; padding:12px; background:var(--cinza); border-radius:12px; font-size:.85rem; }
+  .dest button { margin-top:8px; padding:8px 12px; border-radius:8px; border:1px solid var(--borda); background:#fff; }
+  input[type=file] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Arquivar fatura</h1>
+  <p class="sub">Tira a fotografia, responde às 4 perguntas e envia para <b id="destino"></b>.</p>
+
+  <div class="row">
+    <button class="btn" id="btnCamera" type="button">📷 Tirar fotografia</button>
+    <button class="btn sec" id="btnGaleria" type="button">Galeria</button>
+  </div>
+  <input type="file" id="inCamera" accept="image/*" capture="environment">
+  <input type="file" id="inGaleria" accept="image/*" multiple>
+  <div class="thumbs" id="thumbs"></div>
+
+  <label for="cc">Centro de custo</label>
+  <select id="cc"></select>
+  <label for="sentido">Sentido</label>
+  <select id="sentido"></select>
+  <label for="conta">Conta bancária</label>
+  <select id="conta"></select>
+  <label for="iva">IVA</label>
+  <select id="iva"></select>
+
+  <div style="height:22px"></div>
+  <button class="btn" id="enviar" type="button" disabled>Enviar</button>
+  <div id="msg" role="status"></div>
+
+  <div class="dest">
+    No menu que abrir, escolhe a tua app de email. Se o destinatário não aparecer preenchido, copia o endereço aqui:
+    <br><button id="copiar" type="button">Copiar endereço</button>
+  </div>
+</main>
+
+<script>
+const DESTINO = "faturas@joanavillasboas.com";
+const CAMPOS = {
+  cc:      { nome:"Centro de custo", opcoes:["PicaPau","M&F","VBSB","Ludos","N&J"] },
+  sentido: { nome:"Sentido",         opcoes:["Receita","Custo"] },
+  conta:   { nome:"Conta bancária",  opcoes:["VBSB","M&F","Ludos"] },
+  iva:     { nome:"IVA",             opcoes:["23%","0%","6%"] }
+};
+const $ = id => document.getElementById(id);
+let paginas = []; // {url, bitmapBlob}
+
+$("destino").textContent = DESTINO;
+for (const [id, c] of Object.entries(CAMPOS)) {
+  const s = $(id);
+  s.innerHTML = '<option value="">Escolher…</option>' + c.opcoes.map(o => `<option>${o}</option>`).join("");
+  s.addEventListener("change", validar);
+}
+
+$("btnCamera").onclick  = () => $("inCamera").click();
+$("btnGaleria").onclick = () => $("inGaleria").click();
+$("inCamera").onchange  = e => adicionar(e.target);
+$("inGaleria").onchange = e => adicionar(e.target);
+
+async function adicionar(input) {
+  for (const f of input.files) {
+    try {
+      const jpg = await paraJpeg(f);
+      paginas.push({ ...jpg, url: URL.createObjectURL(new Blob([jpg.data], {type:"image/jpeg"})) });
+    } catch (err) { mensagem("Não consegui ler essa imagem.", "erro"); }
+  }
+  input.value = "";
+  desenharMiniaturas(); validar();
+}
+
+function desenharMiniaturas() {
+  $("thumbs").innerHTML = "";
+  paginas.forEach((p, i) => {
+    const d = document.createElement("div"); d.className = "thumb";
+    d.innerHTML = `<img src="${p.url}" alt="Página ${i+1}"><button type="button" aria-label="Remover">×</button>`;
+    d.querySelector("button").onclick = () => { URL.revokeObjectURL(p.url); paginas.splice(i,1); desenharMiniaturas(); validar(); };
+    $("thumbs").appendChild(d);
+  });
+}
+
+function validar() {
+  const ok = paginas.length > 0 && Object.keys(CAMPOS).every(id => $(id).value);
+  $("enviar").disabled = !ok;
+}
+
+function mensagem(t, tipo="") { const m = $("msg"); m.textContent = t; m.className = tipo; }
+
+// Reduz a imagem (máx. 1800px) e converte para JPEG
+async function paraJpeg(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: "from-image" }); }
+  catch { bmp = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); }); }
+  const w0 = bmp.width, h0 = bmp.height, k = Math.min(1, 1800 / Math.max(w0, h0));
+  const w = Math.round(w0 * k), h = Math.round(h0 * k);
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0,0,w,h); cx.drawImage(bmp, 0, 0, w, h);
+  const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.8));
+  return { data: new Uint8Array(await blob.arrayBuffer()), w, h };
+}
+
+// Gera um PDF com uma imagem JPEG por página (sem bibliotecas)
+function criarPdf(imgs) {
+  const enc = new TextEncoder(), chunks = [], offs = []; let len = 0;
+  const push = x => { const b = typeof x === "string" ? enc.encode(x) : x; chunks.push(b); len += b.length; };
+  const obj = (id, fn) => { offs[id] = len; push(`${id} 0 obj\n`); fn(); push("\nendobj\n"); };
+  const n = imgs.length;
+  push("%PDF-1.4\n");
+  obj(1, () => push("<< /Type /Catalog /Pages 2 0 R >>"));
+  obj(2, () => push(`<< /Type /Pages /Kids [${imgs.map((_, i) => `${3+i*3} 0 R`).join(" ")}] /Count ${n} >>`));
+  imgs.forEach((im, i) => {
+    const p = 3 + i*3, c = p + 1, x = p + 2;
+    const s = Math.min(595 / im.w, 842 / im.h), w = (im.w*s).toFixed(2), h = (im.h*s).toFixed(2);
+    obj(p, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Contents ${c} 0 R /Resources << /XObject << /Im0 ${x} 0 R >> >> >>`));
+    const cont = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+    obj(c, () => push(`<< /Length ${cont.length} >>\nstream\n${cont}\nendstream`));
+    obj(x, () => { push(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.data.length} >>\nstream\n`); push(im.data); push("\nendstream"); });
+  });
+  const total = 3 + n*3, xref = len;
+  push(`xref\n0 ${total}\n0000000000 65535 f \n`);
+  for (let id = 1; id < total; id++) push(String(offs[id]).padStart(10, "0") + " 00000 n \n");
+  push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(chunks, { type: "application/pdf" });
+}
+
+const limpa = s => s.replace(/[^A-Za-z0-9]+/g, "");
+
+$("enviar").onclick = async () => {
+  const v = Object.fromEntries(Object.keys(CAMPOS).map(id => [id, $(id).value]));
+  const hoje = new Date().toISOString().slice(0, 10);
+  const assunto = `Fatura | ${v.cc} | ${v.sentido} | ${v.conta} | IVA ${v.iva} | ${hoje}`;
+  const corpo = Object.entries(CAMPOS).map(([id, c]) => `${c.nome}: ${v[id]}`).join("\n") + `\nData de envio: ${hoje}`;
+  const nome = `Fatura_${hoje}_${limpa(v.cc)}_${v.sentido}_${limpa(v.conta)}_IVA${limpa(v.iva)}.pdf`;
+  const pdf = new File([criarPdf(paginas)], nome, { type: "application/pdf" });
+
+  mensagem("A preparar…");
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [pdf] })) {
+      await navigator.share({ files: [pdf], title: assunto, text: `Para: ${DESTINO}\nAssunto: ${assunto}\n\n${corpo}` });
+      mensagem("Pronto. Confirma no email que seguiu.", "ok");
+    } else {
+      // Alternativa: descarrega o PDF e abre o email já preenchido (anexar à mão)
+      const a = document.createElement("a"); a.href = URL.createObjectURL(pdf); a.download = nome; a.click();
+      location.href = `mailto:${DESTINO}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(corpo + "\n\n(Anexar o PDF descarregado: " + nome + ")")}`;
+      mensagem("PDF descarregado. Anexa-o ao email que abriu.", "ok");
+    }
+  } catch (err) {
+    if (err.name !== "AbortError") mensagem("Não foi possível partilhar: " + err.message, "erro"); else mensagem("");
+  }
+};
+
+$("copiar").onclick = async () => {
+  try { await navigator.clipboard.writeText(DESTINO); mensagem("Endereço copiado.", "ok"); }
+  catch { mensagem(DESTINO); }
+};
+</script>
+</body>
+</html>
